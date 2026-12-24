@@ -21,11 +21,14 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Restore persistent signing key
-        if: ${{ secrets.NOVA_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.NOVA_KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_B64" | base64 --decode > nova-os/app/release-key.jks
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > nova-os/app/release-key.jks
+          else
+            echo "Signing secrets are not configured; this build will use the debug key."
+          fi
       - name: Build release APK
         working-directory: nova-os
         env:
