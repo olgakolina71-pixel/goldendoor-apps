@@ -1,6 +1,8 @@
 package ai.nova.os
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -24,6 +26,7 @@ import java.io.File
 import java.util.concurrent.Executors
 
 private data class SavedApp(val name: String, val html: String)
+private data class NovaUpdate(val version: String, val downloadUrl: String, val notes: String)
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("nova", MODE_PRIVATE) }
@@ -42,11 +45,28 @@ class MainActivity : ComponentActivity() {
             var previewName by remember { mutableStateOf("Новый проект") }
             var showSettings by remember { mutableStateOf(endpoint.isBlank()) }
             var saved by remember { mutableStateOf(loadApps()) }
+            var update by remember { mutableStateOf<NovaUpdate?>(null) }
+            var checkingUpdate by remember { mutableStateOf(false) }
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF9B8CFF), background = Color(0xFF0C0F18),
                 surface = Color(0xFF171C2A), onSurface = Color(0xFFF4F3FA)
             )) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF0C0F18)) {
+                    if (update != null) {
+                        AlertDialog(
+                            onDismissRequest = { update = null },
+                            title = { Text("Доступно обновление NOVA OS") },
+                            text = { Text("Новая версия: " + update!!.version + "\n\n" + update!!.notes.take(700) + "\n\nСкачать обновление? Android отдельно попросит подтвердить установку.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val link = update!!.downloadUrl
+                                    update = null
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                                }) { Text("Скачать и установить") }
+                            },
+                            dismissButton = { TextButton(onClick = { update = null }) { Text("Позже") } }
+                        )
+                    }
                     if (preview != null) {
                         Column(Modifier.fillMaxSize().padding(12.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -87,8 +107,26 @@ class MainActivity : ComponentActivity() {
                                 Column {
                                     Text("NOVA OS", style = MaterialTheme.typography.headlineMedium)
                                     Text("AI BUILDER · ONLINE READY", color = Color(0xFF9B8CFF))
+                                    Text("Версия " + (packageManager.getPackageInfo(packageName, 0).versionName ?: "?"), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                                 }
-                                TextButton(onClick = { showSettings = true }) { Text("Настройки") }
+                                Column {
+                                    TextButton(enabled = !checkingUpdate, onClick = {
+                                        checkingUpdate = true
+                                        Executors.newSingleThreadExecutor().execute {
+                                            try {
+                                                val found = checkForUpdate()
+                                                runOnUiThread {
+                                                    update = found
+                                                    checkingUpdate = false
+                                                    if (found == null) error = "У тебя последняя версия NOVA OS."
+                                                }
+                                            } catch (e: Exception) {
+                                                runOnUiThread { error = e.message ?: "Не удалось проверить обновления"; checkingUpdate = false }
+                                            }
+                                        }
+                                    }) { Text(if (checkingUpdate) "Проверка..." else "Обновления") }
+                                    TextButton(onClick = { showSettings = true }) { Text("Настройки") }
+                                }
                             }
                             Text("Опиши, что нужно создать", style = MaterialTheme.typography.titleLarge)
                             OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp), placeholder = { Text("Например: создай рабочий стол с виджетами, браузером и настройками...") })
@@ -125,6 +163,41 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun checkForUpdate(): NovaUpdate? {
+        val url = URL("https://api.github.com/repos/olgakolina71-pixel/goldendoor-apps/releases/latest")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "NOVA-OS-Android")
+        }
+        if (conn.responseCode != 200) error("GitHub вернул HTTP " + conn.responseCode)
+        val release = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val tag = release.optString("tag_name").removePrefix("v")
+        val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
+        fun parts(value: String) = value.split(".").map { it.takeWhile { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+        val a = parts(tag)
+        val b = parts(current)
+        var comparison = 0
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) { comparison = x.compareTo(y); break }
+        }
+        if (comparison <= 0) return null
+        val assets = release.optJSONArray("assets") ?: JSONArray()
+        var apkUrl = ""
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
+                apkUrl = asset.optString("browser_download_url")
+                break
+            }
+        }
+        if (apkUrl.isBlank()) error("Релиз найден, но APK-файл ещё не опубликован.")
+        return NovaUpdate(tag, apkUrl, release.optString("body", ""))
     }
 
     private fun generate(endpoint: String, key: String, model: String, prompt: String): String {
