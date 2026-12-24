@@ -34,3 +34,6 @@ Keep a secure backup of the keystore. If these secrets are not configured, the w
 - Generated apps: HTML/CSS/JavaScript in a WebView.
 - Network: Android INTERNET permission; AI endpoint is configurable.
 - API keys are not bundled in the APK.
+
+
+Build workflow: the APK is compiled by GitHub Actions on changes under `nova-os/`.
