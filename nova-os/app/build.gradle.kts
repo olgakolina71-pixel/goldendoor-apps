@@ -9,8 +9,25 @@ android {
         applicationId = "ai.nova.os"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = providers.gradleProperty("novaVersion").orElse("0.1.1").get()
+    }
+
+    signingConfigs {
+        create("release") {
+            val keyFile = file("release-key.jks")
+            if (keyFile.exists()) {
+                storeFile = keyFile
+                storePassword = System.getenv("NOVA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("NOVA_KEY_ALIAS")
+                keyPassword = System.getenv("NOVA_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = if (file("release-key.jks").exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
     }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.15" }
