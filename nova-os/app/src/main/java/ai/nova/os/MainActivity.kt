@@ -1,0 +1,159 @@
+package ai.nova.os
+
+import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+private data class SavedApp(val name: String, val html: String)
+
+class MainActivity : ComponentActivity() {
+    private val prefs by lazy { getSharedPreferences("nova", MODE_PRIVATE) }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.rgb(12, 15, 24)
+        window.navigationBarColor = android.graphics.Color.rgb(12, 15, 24)
+        setContent {
+            var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "") ?: "") }
+            var apiKey by remember { mutableStateOf(prefs.getString("key", "") ?: "") }
+            var model by remember { mutableStateOf(prefs.getString("model", "gpt-4o-mini") ?: "gpt-4o-mini") }
+            var prompt by remember { mutableStateOf("") }
+            var busy by remember { mutableStateOf(false) }
+            var error by remember { mutableStateOf("") }
+            var preview by remember { mutableStateOf<String?>(null) }
+            var previewName by remember { mutableStateOf("Новый проект") }
+            var showSettings by remember { mutableStateOf(endpoint.isBlank()) }
+            var saved by remember { mutableStateOf(loadApps()) }
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFF9B8CFF), background = Color(0xFF0C0F18),
+                surface = Color(0xFF171C2A), onSurface = Color(0xFFF4F3FA)
+            )) {
+                Surface(Modifier.fillMaxSize(), color = Color(0xFF0C0F18)) {
+                    if (preview != null) {
+                        Column(Modifier.fillMaxSize().padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(previewName, style = MaterialTheme.typography.titleLarge)
+                                TextButton(onClick = { preview = null }) { Text("Закрыть") }
+                            }
+                            AndroidView(Modifier.weight(1f).fillMaxWidth(), factory = { ctx ->
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    webViewClient = WebViewClient()
+                                    webChromeClient = WebChromeClient()
+                                    loadDataWithBaseURL("https://nova.local/", preview!!, "text/html", "UTF-8", null)
+                                }
+                            }, update = { it.loadDataWithBaseURL("https://nova.local/", preview!!, "text/html", "UTF-8", null) })
+                            Button(onClick = {
+                                val name = previewName.ifBlank { "Приложение ${saved.size + 1}" }
+                                saved = saved + SavedApp(name, preview!!)
+                                persistApps(saved)
+                                preview = null
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить приложение") }
+                        }
+                    } else if (showSettings) {
+                        Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Настройка NOVA AI", style = MaterialTheme.typography.headlineMedium)
+                            Text("Укажи адрес своего AI API. Поддерживается формат OpenAI Chat Completions.")
+                            OutlinedTextField(endpoint, { endpoint = it }, label = { Text("API URL") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(model, { model = it }, label = { Text("Модель") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API key") }, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = {
+                                prefs.edit().putString("endpoint", endpoint.trim()).putString("key", apiKey).putString("model", model).apply()
+                                showSettings = false
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text("NOVA OS", style = MaterialTheme.typography.headlineMedium)
+                                    Text("AI BUILDER · ONLINE READY", color = Color(0xFF9B8CFF))
+                                }
+                                TextButton(onClick = { showSettings = true }) { Text("Настройки") }
+                            }
+                            Text("Опиши, что нужно создать", style = MaterialTheme.typography.titleLarge)
+                            OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp), placeholder = { Text("Например: создай рабочий стол с виджетами, браузером и настройками...") })
+                            Button(enabled = !busy && prompt.isNotBlank(), onClick = {
+                                busy = true; error = ""
+                                val p = prompt
+                                Executors.newSingleThreadExecutor().execute {
+                                    try {
+                                        val result = generate(endpoint, apiKey, model, p)
+                                        runOnUiThread {
+                                            previewName = p.take(36)
+                                            preview = result
+                                            busy = false
+                                        }
+                                    } catch (e: Exception) {
+                                        runOnUiThread { error = e.message ?: "Ошибка сети"; busy = false }
+                                    }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Создаю..." else "✦ Создать приложение") }
+                            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                            Text("Твои приложения", style = MaterialTheme.typography.titleMedium)
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(saved) { app ->
+                                    Card(onClick = { previewName = app.name; preview = app.html }, shape = RoundedCornerShape(16.dp)) {
+                                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(app.name)
+                                            Text("Открыть", color = Color(0xFFB4A9FF))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun generate(endpoint: String, key: String, model: String, prompt: String): String {
+        require(endpoint.startsWith("https://")) { "Укажи HTTPS API URL в настройках." }
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 30000; readTimeout = 90000
+            doOutput = true; setRequestProperty("Content-Type", "application/json")
+            if (key.isNotBlank()) setRequestProperty("Authorization", "Bearer $key")
+        }
+        val system = "You are NOVA OS app generator. Return ONLY a complete self-contained HTML document with inline CSS and JS. Build the exact interface requested. It may be a desktop, browser, buttons, widgets, or a full app. Make it responsive and polished. Do not use external scripts. No markdown fences."
+        val body = JSONObject().put("model", model).put("messages", JSONArray()
+            .put(JSONObject().put("role", "system").put("content", system))
+            .put(JSONObject().put("role", "user").put("content", prompt))).put("temperature", 0.7)
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val response = stream.bufferedReader().use { it.readText() }
+        if (conn.responseCode !in 200..299) error("API ${conn.responseCode}: ${response.take(500)}")
+        val content = JSONObject(response).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+        return content.removePrefix("```html").removePrefix("```").removeSuffix("```").trim()
+    }
+
+    private fun loadApps(): List<SavedApp> = try {
+        val raw = prefs.getString("apps", "[]") ?: "[]"
+        val a = JSONArray(raw)
+        (0 until a.length()).map { SavedApp(a.getJSONObject(it).getString("name"), a.getJSONObject(it).getString("html")) }
+    } catch (_: Exception) { emptyList() }
+
+    private fun persistApps(apps: List<SavedApp>) {
+        val a = JSONArray()
+        apps.forEach { a.put(JSONObject().put("name", it.name).put("html", it.html)) }
+        prefs.edit().putString("apps", a.toString()).apply()
+    }
+}
