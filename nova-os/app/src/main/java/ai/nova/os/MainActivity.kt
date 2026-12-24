@@ -20,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.File
 import java.util.concurrent.Executors
 
 private data class SavedApp(val name: String, val html: String)
@@ -133,7 +134,7 @@ class MainActivity : ComponentActivity() {
             doOutput = true; setRequestProperty("Content-Type", "application/json")
             if (key.isNotBlank()) setRequestProperty("Authorization", "Bearer $key")
         }
-        val system = "You are NOVA OS app generator. Return ONLY a complete self-contained HTML document with inline CSS and JS. Build the exact interface requested. It may be a desktop, browser, buttons, widgets, or a full app. Make it responsive and polished. Do not use external scripts. No markdown fences."
+        val system = "You are the creative system builder for NOVA OS. Generate any requested software interface: desktop, browser, settings, file manager, game, widget, or complete app. Return ONLY a complete self-contained HTML document with inline CSS and JavaScript. Make every visible button functional. Use localStorage for app preferences. Use fetch() for requested public internet APIs; explain API-key requirements instead of inventing keys. No external script tags or markdown fences. Build a polished responsive interface."
         val body = JSONObject().put("model", model).put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", system))
             .put(JSONObject().put("role", "user").put("content", prompt))).put("temperature", 0.7)
@@ -146,7 +147,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadApps(): List<SavedApp> = try {
-        val raw = prefs.getString("apps", "[]") ?: "[]"
+        val file = File(filesDir, "nova-apps.json")
+        val raw = if (file.exists()) file.readText() else (prefs.getString("apps", "[]") ?: "[]")
         val a = JSONArray(raw)
         (0 until a.length()).map { SavedApp(a.getJSONObject(it).getString("name"), a.getJSONObject(it).getString("html")) }
     } catch (_: Exception) { emptyList() }
@@ -154,6 +156,13 @@ class MainActivity : ComponentActivity() {
     private fun persistApps(apps: List<SavedApp>) {
         val a = JSONArray()
         apps.forEach { a.put(JSONObject().put("name", it.name).put("html", it.html)) }
+        val target = File(filesDir, "nova-apps.json")
+        val temp = File(filesDir, "nova-apps.json.tmp")
+        temp.writeText(a.toString())
+        if (!temp.renameTo(target)) {
+            target.writeText(temp.readText())
+            temp.delete()
+        }
         prefs.edit().putString("apps", a.toString()).apply()
     }
 }
